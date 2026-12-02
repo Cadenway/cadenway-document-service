@@ -30,6 +30,10 @@ services:
       DOCUMENT_ACCESS_MODE: ${DOCUMENT_ACCESS_MODE:-task-authorized}
       TASK_SERVICE_URL: ${DOCUMENT_TASK_SERVICE_URL:-}
       INTERNAL_TOKEN_PRIVATE_JWK: ${DOCUMENT_SERVICE_INTERNAL_TOKEN_PRIVATE_JWK:-}
+      # Off until the NATS grants of the three deletion consumers reach the broker and Organization
+      # trusts the document-service key (docs/development.md, "Organization deletion").
+      DOCUMENT_ORGANIZATION_DELETION_ENABLED: ${DOCUMENT_ORGANIZATION_DELETION_ENABLED:-false}
+      ORGANIZATION_SERVICE_URL: ${DOCUMENT_ORGANIZATION_SERVICE_URL:-}
     networks:
       - internal
     healthcheck:

@@ -43,6 +43,12 @@ import { z } from 'zod';
  *   and signing key. `search-only` keeps the Search projections available without the user API.
  * - `TASK_SERVICE_URL` and `INTERNAL_TOKEN_PRIVATE_JWK`: the Task origin and the key used to
  *   sign live direct-space access lookups as `document-service`.
+ * - `DOCUMENT_ORGANIZATION_DELETION_ENABLED`: whether the service consumes the deletion events of
+ *   organization-service, erases the data of the organizations deleted for good and recovers the
+ *   missed deletions from its tombstone export; `false` by default, so the NATS grants of the three
+ *   consumers are only needed once it is turned on. When on, `ORGANIZATION_SERVICE_URL` and
+ *   `INTERNAL_TOKEN_PRIVATE_JWK` are required: the export is read as `document-service`.
+ * - `ORGANIZATION_SERVICE_URL`: the origin of organization-service, for that export.
  *
  * `OTEL_EXPORTER_OTLP_ENDPOINT` is read by `telemetry.ts`, before the application exists.
  */
@@ -54,7 +60,33 @@ export type AppConfig = BaseConfig &
     readonly TASK_SERVICE_URL?: string;
     readonly INTERNAL_TOKEN_PRIVATE_JWK?: Ed25519PrivateJwk;
     readonly SEARCH_PROJECTION_CURSOR_SECRET?: string;
+    readonly DOCUMENT_ORGANIZATION_DELETION_ENABLED: boolean;
+    readonly ORGANIZATION_SERVICE_URL?: string;
   };
+
+/**
+ * Function serviceOrigin
+ *
+ * @description
+ * Schema of the HTTP(S) base URL of another service, without credentials, a query or a fragment.
+ *
+ * @param {string} service - The service named in the error.
+ * @returns {z.ZodType<string>} The schema of the origin.
+ */
+function serviceOrigin(service: string): z.ZodType<string> {
+  return z
+    .url({ protocol: /^https?$/u, error: `Expected the HTTP(S) base URL of ${service}.` })
+    .refine((value) => {
+      const url = URL.parse(value);
+      return (
+        url !== null &&
+        url.username === '' &&
+        url.password === '' &&
+        url.search === '' &&
+        url.hash === ''
+      );
+    }, 'Expected a base URL without credentials, a query or a fragment.');
+}
 
 /**
  * Constant appConfigSchema
@@ -74,19 +106,9 @@ export const appConfigSchema: z.ZodType<AppConfig> = z
     ...messagingConfigShape,
     ...internalTokenVerifierConfigShape,
     DOCUMENT_ACCESS_MODE: z.enum(['task-authorized', 'search-only']).default('task-authorized'),
-    TASK_SERVICE_URL: z
-      .url({ protocol: /^https?$/u, error: 'Expected the HTTP(S) base URL of task-service.' })
-      .refine((value) => {
-        const url = URL.parse(value);
-        return (
-          url !== null &&
-          url.username === '' &&
-          url.password === '' &&
-          url.search === '' &&
-          url.hash === ''
-        );
-      }, 'Expected a base URL without credentials, a query or a fragment.')
-      .optional(),
+    TASK_SERVICE_URL: serviceOrigin('task-service').optional(),
+    ORGANIZATION_SERVICE_URL: serviceOrigin('organization-service').optional(),
+    DOCUMENT_ORGANIZATION_DELETION_ENABLED: z.stringbool().default(false),
     INTERNAL_TOKEN_PRIVATE_JWK:
       internalTokenSignerConfigShape.INTERNAL_TOKEN_PRIVATE_JWK.optional(),
     SEARCH_SERVICE_INTERNAL_TOKEN_PUBLIC_JWKS: z.string().trim().optional(),
@@ -116,6 +138,17 @@ export const appConfigSchema: z.ZodType<AppConfig> = z
         path: ['TASK_SERVICE_URL'],
         message: 'Use task-authorized mode when configuring the Task origin.',
       });
+    }
+    if (config.DOCUMENT_ORGANIZATION_DELETION_ENABLED) {
+      for (const setting of ['ORGANIZATION_SERVICE_URL', 'INTERNAL_TOKEN_PRIVATE_JWK'] as const) {
+        if (config[setting] === undefined) {
+          context.addIssue({
+            code: 'custom',
+            path: [setting],
+            message: 'Required while the organization deletion is enabled.',
+          });
+        }
+      }
     }
   })
   .transform(
