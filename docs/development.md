@@ -142,7 +142,9 @@ security on a table with a policy but never forces it: add
 before it is merged, then never edit it again. `pnpm migration:run` builds and runs
 `dist/migrate.js`, the command the GitOps agent runs in a one-off container before it starts a new
 version; it connects as the migrator role of `MIGRATION_DATABASE_URL` and applies what the journal
-does not list yet.
+does not list yet. After the migrations, under the same lock, it builds the indexes of
+`src/infrastructure/database/finish-concurrent-indexes.ts` concurrently, outside any transaction:
+the indexes on kit tables, which drizzle-kit does not know.
 
 The tables of the service kit reach the migrations through the platform module: the outbox,
 processed-ids and versions tables of `@cadenway/nest-messaging/outbox` and `idempotency_keys` of

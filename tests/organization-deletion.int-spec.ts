@@ -43,7 +43,7 @@ const spaceId = '123e4567-e89b-42d3-a456-426614174000';
 const deletionId = '019a7a10-2b3c-7d4e-8f5a-6b7c8d9e0f11';
 
 /** Tables with an `organization_id` the erasure keeps. */
-const keptTables = ['organization_deletions', 'outbox_events'];
+const keptTables = ['organization_deletions'];
 
 function compose(...args: readonly string[]): string {
   return execFileSync(
@@ -249,13 +249,19 @@ describe('organization deletion with PostgreSQL and NATS', () => {
   }
 
   /** Adds an outbox row of the organization in a status: `failed` rows were parked for good. */
-  async function outbox(organizationId: string, status: 'failed' | 'sent'): Promise<void> {
-    await query(
-      `insert into outbox_events (id, event_name, subject, stream, organization_id, payload, status, sent_at)
+  async function outbox(
+    organizationId: string,
+    status: 'failed' | 'sent' | 'pending',
+  ): Promise<string> {
+    const [row] = await query<{ id: string }>(
+      `insert into outbox_events
+         (id, event_name, subject, stream, organization_id, payload, status, sent_at, next_attempt_at)
        values (gen_random_uuid(), 'doc.created.v1', 'evt.doc.created.v1', 'EVENTS', $1, '{}', $2,
-               case when $2 = 'sent' then now() end)`,
+               case when $2 = 'sent' then now() end, now() + interval '1 day')
+       returning id`,
       [organizationId, status],
     );
+    return row?.id ?? '';
   }
 
   async function state(organizationId: string): Promise<unknown[]> {
@@ -398,12 +404,8 @@ describe('organization deletion with PostgreSQL and NATS', () => {
 
       await expectErased(atelierNord);
       expect(
-        await query(
-          `select status from outbox_events
-            where organization_id = $1 and event_name = 'doc.created.v1' order by status`,
-          [atelierNord],
-        ),
-      ).toEqual([{ status: 'sent' }]);
+        await query('select status from outbox_events where organization_id = $1', [atelierNord]),
+      ).toEqual([]);
       expect(await rowsOf(studioPivot)).toEqual(studioBefore);
     });
 
@@ -413,8 +415,24 @@ describe('organization deletion with PostgreSQL and NATS', () => {
           where table_schema = 'public' and column_name = 'organization_id'`,
       );
       expect(tables.map((row) => row.table_name).sort()).toEqual(
-        [...SqlOrganizationDataEraser.tables, ...keptTables].sort(),
+        [
+          ...SqlOrganizationDataEraser.tables,
+          SqlOrganizationDataEraser.settled.table,
+          ...keptTables,
+        ].sort(),
       );
+      expect(
+        await query(
+          `select relation.relname as name, index.indisvalid as valid
+             from pg_index as index
+             join pg_class as relation on relation.oid = index.indexrelid
+            where relation.relname in ('event_versions_organization_index', 'outbox_events_organization_index')
+            order by name`,
+        ),
+      ).toEqual([
+        { name: 'event_versions_organization_index', valid: true },
+        { name: 'outbox_events_organization_index', valid: true },
+      ]);
     });
 
     it('drops every later event of the deleted organization, a redelivered deletion included', async () => {
@@ -438,10 +456,12 @@ describe('organization deletion with PostgreSQL and NATS', () => {
   });
 
   describe('the erasure', () => {
-    it('resumes an interrupted erasure from what is left and changes nothing when run again', async () => {
+    it('resumes an interrupted erasure, waits for the relay, and changes nothing when run again', async () => {
       // Stop the worker so that only this test erases the organization.
       await service().get(OrganizationErasureHandler).onModuleDestroy();
       await seed(resumedOrganization, 600);
+      // Not due before a day: the relay leaves it pending meanwhile.
+      const pending = await outbox(resumedOrganization, 'pending');
       await query(
         `insert into organization_deletions (organization_id, applied_sequence, deleted_at, next_erasure_at)
          values ($1, 2, now(), now())`,
@@ -463,8 +483,26 @@ describe('organization deletion with PostgreSQL and NATS', () => {
         runWithOrganizationContext(context, () =>
           erase.execute({ organizationId: resumedOrganization }),
         ),
-      ).resolves.toEqual({ outcome: 'erased', batches: 2, rows: 101 });
+      ).resolves.toEqual({ outcome: 'waiting', batches: 2, rows: 101 });
+      expect(
+        await query('select erased_at from organization_deletions where organization_id = $1', [
+          resumedOrganization,
+        ]),
+      ).toEqual([{ erased_at: null }]);
+
+      // The relay parks the row for good: the erasure removes it and finishes.
+      await query(`update outbox_events set status = 'failed' where id = $1`, [pending]);
+      await expect(
+        runWithOrganizationContext(context, () =>
+          erase.execute({ organizationId: resumedOrganization }),
+        ),
+      ).resolves.toEqual({ outcome: 'erased', batches: 1, rows: 1 });
       await expectErased(resumedOrganization);
+      expect(
+        await query('select id from outbox_events where organization_id = $1', [
+          resumedOrganization,
+        ]),
+      ).toEqual([]);
       await expect(
         runWithOrganizationContext(context, () =>
           erase.execute({ organizationId: resumedOrganization }),

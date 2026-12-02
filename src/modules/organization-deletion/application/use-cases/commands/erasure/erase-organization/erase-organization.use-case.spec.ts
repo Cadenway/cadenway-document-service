@@ -86,4 +86,21 @@ describe('EraseOrganization', () => {
     expect(eraseBatch).not.toHaveBeenCalled();
     expect(memory.states.get(atelierNord)).toMatchObject({ erasedAt: null, erasureAttempts: 1 });
   });
+
+  it('leaves the erasure open while the relay has not settled every outbox row', async () => {
+    const memory = deletionMemory();
+    const [, deleted] = OrganizationDeletion.initial(atelierNord).delete(2, deletedAt);
+    memory.states.set(atelierNord, deleted.snapshot);
+    const { adapter } = eraser([
+      { outcome: 'erased', table: 'documents', rows: 4 },
+      { outcome: 'busy' },
+    ]);
+
+    await expect(
+      new EraseOrganization(memory.work, adapter, () => erasedAt).execute({
+        organizationId: atelierNord,
+      }),
+    ).resolves.toEqual({ outcome: 'waiting', batches: 1, rows: 4 });
+    expect(memory.states.get(atelierNord)).toMatchObject({ erasedAt: null, erasureAttempts: 1 });
+  });
 });

@@ -16,6 +16,9 @@ export interface DeletionMemory {
   /** The stored recovery position. */
   position: DeletionRecoveryPosition | null;
 
+  /** The version of the stored recovery checkpoint, `null` while none is stored. */
+  version: number | null;
+
   /** The transactions opened, by kind. */
   readonly transactions: string[];
 
@@ -29,6 +32,7 @@ export function deletionMemory(): DeletionMemory {
   const memory: DeletionMemory = {
     states: new Map(),
     position: null,
+    version: null,
     transactions: [],
     work: {
       inTenant: (work) => run('tenant', work),
@@ -42,6 +46,7 @@ export function deletionMemory(): DeletionMemory {
     memory.transactions.push(kind);
     const states = new Map(memory.states);
     let position: DeletionRecoveryPosition | null = memory.position;
+    let version: number | null = memory.position === null ? null : (memory.version ?? 1);
     const result: T = await work({
       deletions: {
         lock: (organizationId: string) => {
@@ -75,16 +80,20 @@ export function deletionMemory(): DeletionMemory {
           ),
       },
       recovery: {
-        read: () => Promise.resolve(position),
-        save: (next: DeletionRecoveryPosition) => {
+        read: () =>
+          Promise.resolve(position === null || version === null ? null : { position, version }),
+        save: (next: DeletionRecoveryPosition, expected: number | null) => {
+          if (expected !== version) return Promise.resolve(null);
           position = next;
-          return Promise.resolve();
+          version = (version ?? 0) + 1;
+          return Promise.resolve(version);
         },
       },
     });
     memory.states.clear();
     for (const [key, value] of states) memory.states.set(key, value);
     memory.position = position;
+    memory.version = version;
     return result;
   }
   return memory;

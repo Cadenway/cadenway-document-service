@@ -18,7 +18,8 @@ import type { EraseOrganizationOutput } from './erase-organization.output.js';
  * It erases nothing without the tombstone of the organization. An unfinished erasure first commits
  * the start of an attempt, which pushes its next attempt back (`startErasureAttempt`), so an
  * erasure that fails is retried later without holding up the others. It stops only when a batch
- * finds nothing left, never on a short batch, and starts no batch once its signal aborted. A failed
+ * finds nothing left, never on a short batch, and leaves the erasure open (`waiting`) while the
+ * relay has not settled every outbox row of the organization, and starts no batch once its signal aborted. A failed
  * batch rolls back alone; the next attempt resumes from what is left, so a run after a crash, a
  * concurrent run of another replica or a run after the end changes nothing more. It then records
  * the end of the erasure on the tombstone, which is kept for good.
@@ -55,6 +56,7 @@ export class EraseOrganization {
       input.signal?.throwIfAborted();
       const batch: OrganizationErasureBatch = await this.eraser.eraseBatch(organizationId);
       if (batch.outcome === 'none-left') break;
+      if (batch.outcome === 'busy') return { outcome: 'waiting', batches, rows };
       batches += 1;
       rows += batch.rows;
     }

@@ -138,4 +138,30 @@ describe('RecoverDeletedOrganizations', () => {
     await expect(recover.execute(AbortSignal.abort())).rejects.toThrow();
     expect(page).not.toHaveBeenCalled();
   });
+
+  it('stops without moving the position back when another replica moved it meanwhile', async () => {
+    const memory = deletionMemory();
+    memory.position = { cursor: 'c1', fullScanStartedAt: null, lastFullScanAt: hourAgo };
+    memory.version = 4;
+    const page = vi.fn((cursor: string | null): Promise<DeletedOrganizationsRead> => {
+      // Another replica stores a further position while this run reads.
+      memory.position = { cursor: 'c9', fullScanStartedAt: null, lastFullScanAt: hourAgo };
+      memory.version = 5;
+      return Promise.resolve({
+        outcome: 'page',
+        page: {
+          items: [{ organizationId: studioPivot, deletedAt }],
+          nextCursor: `${cursor ?? ''}x`,
+        },
+      });
+    });
+
+    await expect(
+      new RecoverDeletedOrganizations(memory.work, { page }, () => now).execute(),
+    ).resolves.toEqual({ pages: 1, recorded: 0 });
+    expect(page).toHaveBeenCalledOnce();
+    expect(memory.position.cursor).toBe('c9');
+    expect(memory.version).toBe(5);
+    expect(memory.states.has(studioPivot)).toBe(false);
+  });
 });

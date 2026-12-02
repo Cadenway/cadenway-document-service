@@ -1,5 +1,5 @@
 {
-  "id": "ee8883f8-4141-4f87-b947-67dfae4fdfa7",
+  "id": "8da9b667-fa4c-40b7-b0e3-cae0d842dc63",
   "prevId": "ac62917e-f897-4754-9202-79b387c61e1b",
   "version": "7",
   "dialect": "postgresql",
@@ -451,6 +451,13 @@
           "type": "timestamp (3) with time zone",
           "primaryKey": false,
           "notNull": false
+        },
+        "version": {
+          "name": "version",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 1
         },
         "updated_at": {
           "name": "updated_at",

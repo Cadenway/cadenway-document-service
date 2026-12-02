@@ -1,6 +1,7 @@
 import type { OrganizationDeletion } from '../../../../../domain/aggregates/deletion/organization-deletion.aggregate.js';
 import type { OrganizationDeletionOutcome } from '../../../../../domain/value-objects/deletion/organization-deletion-outcome.value-object.js';
 import type { DeletedOrganizationsRead } from '../../../../models/recovery/deleted-organizations-read.model.js';
+import type { DeletionRecoveryCheckpoint } from '../../../../models/recovery/deletion-recovery-checkpoint.model.js';
 import type { DeletionRecoveryPosition } from '../../../../models/recovery/deletion-recovery-position.model.js';
 import type { OrganizationDeletionStore } from '../../../../models/transactions/organization-deletion-store.model.js';
 import type { DeletedOrganizationsSource } from '../../../../ports/outbound/organizations/recovery/deleted-organizations-source.port.js';
@@ -28,6 +29,9 @@ const MAX_PAGES: number = 20;
  */
 const FULL_SCAN_INTERVAL_MS: number = 24 * 60 * 60 * 1_000;
 
+/** Rolls back the page of a run another replica overtook. */
+class RecoveryOvertaken extends Error {}
+
 /**
  * Class RecoverDeletedOrganizations
  *
@@ -44,8 +48,10 @@ const FULL_SCAN_INTERVAL_MS: number = 24 * 60 * 60 * 1_000;
  * stored cursor (its `deletedAt` sorts before it), so a run starts a full scan from the first page
  * when the last finished one started a day ago or more, and the scan, spread over several runs when
  * it is long, finishes at the end of the export. A cursor refused by organization-service starts a
- * full scan at once, once per run. The HTTP read runs outside any transaction; two runs that
- * overlap record the same tombstones twice, which changes nothing.
+ * full scan at once, once per run. The HTTP read runs outside any transaction. Each page commits its
+ * tombstones with the position by compare-and-set on the version of the checkpoint the run read: a
+ * run that another replica overtook rolls its page back and stops, so the position never moves back;
+ * the tombstones it would have recorded are recorded by the other run.
  */
 export class RecoverDeletedOrganizations {
   // #region Constructor
@@ -60,11 +66,12 @@ export class RecoverDeletedOrganizations {
   // #region Methods
   /** Reads the export from the stored position and records each tombstone. */
   public async execute(signal?: AbortSignal): Promise<RecoverDeletedOrganizationsOutput> {
-    const stored: DeletionRecoveryPosition | null = await this.work.inSystem(
+    const stored: DeletionRecoveryCheckpoint | null = await this.work.inSystem(
       (store: OrganizationDeletionStore) => store.recovery.read(),
       true,
     );
-    let position: DeletionRecoveryPosition = this.startOf(stored);
+    let position: DeletionRecoveryPosition = this.startOf(stored?.position ?? null);
+    let version: number | null = stored?.version ?? null;
     let pages: number = 0;
     let recorded: number = 0;
     let restarted: boolean = false;
@@ -85,20 +92,29 @@ export class RecoverDeletedOrganizations {
         position,
         page.nextCursor,
       );
-      recorded += await this.work.inSystem(async (store: OrganizationDeletionStore) => {
-        let added: number = 0;
-        for (const item of page.items) {
-          const current: OrganizationDeletion = await store.deletions.lock(item.organizationId);
-          const [outcome, deleted]: readonly [OrganizationDeletionOutcome, OrganizationDeletion] =
-            current.delete(null, item.deletedAt);
-          if (outcome === 'applied') {
-            await store.deletions.save(deleted);
-            added += 1;
+      const committed: { readonly added: number; readonly version: number } | null = await this.work
+        .inSystem(async (store: OrganizationDeletionStore) => {
+          let added: number = 0;
+          for (const item of page.items) {
+            const current: OrganizationDeletion = await store.deletions.lock(item.organizationId);
+            const [outcome, deleted]: readonly [OrganizationDeletionOutcome, OrganizationDeletion] =
+              current.delete(null, item.deletedAt);
+            if (outcome === 'applied') {
+              await store.deletions.save(deleted);
+              added += 1;
+            }
           }
-        }
-        await store.recovery.save(next);
-        return added;
-      }, false);
+          const saved: number | null = await store.recovery.save(next, version);
+          if (saved === null) throw new RecoveryOvertaken();
+          return { added, version: saved };
+        }, false)
+        .catch((error: unknown) => {
+          if (error instanceof RecoveryOvertaken) return null;
+          throw error;
+        });
+      if (committed === null) break;
+      recorded += committed.added;
+      version = committed.version;
       position = next;
       if (page.nextCursor === null) break;
     }
