@@ -12,6 +12,7 @@ import { Module } from '@nestjs/common';
 import { appConfigSchema } from './config/app-config.js';
 import type { AppConfig } from './config/app-config.js';
 import { DocumentsModule } from './modules/documents/documents.module.js';
+import { OrganizationDeletionModule } from './modules/organization-deletion/organization-deletion.module.js';
 import { PlatformModule } from './modules/platform/platform.module.js';
 
 /**
@@ -50,6 +51,13 @@ import { PlatformModule } from './modules/platform/platform.module.js';
  *   request away; set it above the probe interval of a proxy if one ever routes on readiness.
  * - `PlatformModule`: the owner of the kit tables in the migrations of the service.
  * - `DocumentsModule`: the organization-scoped document catalog and editing operations.
+ * - `OrganizationDeletionModule`: the deletion of an organization by organization-service. Behind
+ *   `DOCUMENT_ORGANIZATION_DELETION_ENABLED`, the consumers of `organization.deletion-scheduled.v1`,
+ *   `organization.deletion-cancelled.v1` and `organization.deleted.v1` record the deletion state
+ *   of each organization by `deletionSequence` and its tombstone, which the deduplicator of
+ *   `OutboxModule` commits with the processed event id; a worker erases the documents, receipts
+ *   and other tenant rows of each tombstone batch after batch, and another recovers the deletions
+ *   missed from the tombstone export of organization-service every ten minutes.
  *
  * Business modules under `src/modules/` are registered here as they are created.
  */
@@ -86,6 +94,7 @@ import { PlatformModule } from './modules/platform/platform.module.js';
     }),
     PlatformModule,
     DocumentsModule,
+    OrganizationDeletionModule,
   ],
 })
 export class AppModule {}

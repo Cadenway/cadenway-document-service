@@ -8,6 +8,7 @@ import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import pg from 'pg';
 
 import { migrationConfigSchema } from './config/app-config.js';
+import { finishConcurrentIndexes } from './infrastructure/database/finish-concurrent-indexes.js';
 import type { MigrationConfig } from './config/app-config.js';
 
 // Entry point of the one-off migration container (`node dist/migrate.js`), which the GitOps agent of
@@ -47,6 +48,7 @@ if (!existsSync(`${migrationsFolder}/meta/_journal.json`)) {
       }
       await migrate(drizzle({ client }), { migrationsFolder });
       await finishOutboxLeaseMigration(client);
+      await finishConcurrentIndexes(client);
     } finally {
       client.release(true);
     }

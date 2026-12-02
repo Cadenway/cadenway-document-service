@@ -37,6 +37,7 @@ describe('appConfigSchema', () => {
       NODE_ENV: 'production',
       PORT: 3014,
       DOCUMENT_ACCESS_MODE: 'search-only',
+      DOCUMENT_ORGANIZATION_DELETION_ENABLED: false,
       LOG_LEVEL: 'info',
       LOG_PRETTY: false,
       DATABASE_URL: 'postgres://document_app:document_app@localhost:5432/document',
@@ -55,6 +56,30 @@ describe('appConfigSchema', () => {
           },
         ],
       },
+    });
+  });
+
+  it('requires the Organization origin and the service signer while the organization deletion is enabled', () => {
+    const enabled = { ...complete, DOCUMENT_ORGANIZATION_DELETION_ENABLED: 'true' };
+
+    expect(() => loadConfig(appConfigSchema, enabled)).toThrow(/ORGANIZATION_SERVICE_URL/u);
+    expect(() => loadConfig(appConfigSchema, enabled)).toThrow(/INTERNAL_TOKEN_PRIVATE_JWK/u);
+    expect(() =>
+      loadConfig(appConfigSchema, {
+        ...enabled,
+        ORGANIZATION_SERVICE_URL: 'http://organization:secret@organization-service:3011',
+        INTERNAL_TOKEN_PRIVATE_JWK: taskSigningKey(),
+      }),
+    ).toThrow(/ORGANIZATION_SERVICE_URL/u);
+    expect(
+      loadConfig(appConfigSchema, {
+        ...enabled,
+        ORGANIZATION_SERVICE_URL: 'http://organization-service:3011',
+        INTERNAL_TOKEN_PRIVATE_JWK: taskSigningKey(),
+      }),
+    ).toMatchObject({
+      DOCUMENT_ORGANIZATION_DELETION_ENABLED: true,
+      ORGANIZATION_SERVICE_URL: 'http://organization-service:3011',
     });
   });
 

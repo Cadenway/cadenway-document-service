@@ -69,6 +69,9 @@ const platformTables = [
 /** Organization data introduced after the platform bootstrap. */
 const documentTables = ['document_create_receipts', 'documents'] as const;
 
+/** The deletion state and recovery cursor of the organization deletion module. */
+const deletionTables = ['organization_deletion_recovery', 'organization_deletions'] as const;
+
 /**
  * Runs `docker compose` on the throwaway project.
  *
@@ -355,13 +358,13 @@ describe('document-service wiring', () => {
     );
 
     expect(tables.rows).toEqual(
-      [...documentTables, ...platformTables].map((tablename) => ({
+      [...documentTables, ...platformTables, ...deletionTables].sort().map((tablename) => ({
         tablename,
         tableowner: 'document_migrator',
       })),
     );
     expect(priorMigrations).toHaveLength(2);
-    expect(journal.rows).toHaveLength(3);
+    expect(journal.rows).toHaveLength(4);
     expect(journal.rows.slice(0, 2)).toEqual(priorMigrations);
   });
 
@@ -389,7 +392,7 @@ describe('document-service wiring', () => {
     const journal = await migrator.query<{ applied: number }>(
       'select count(*)::int as applied from drizzle.__drizzle_migrations',
     );
-    expect(journal.rows).toEqual([{ applied: 3 }]);
+    expect(journal.rows).toEqual([{ applied: 4 }]);
   });
 
   it('forces row-level security on the tables that carry an organization', async () => {
@@ -415,6 +418,12 @@ describe('document-service wiring', () => {
       })),
       { relname: 'event_versions', relrowsecurity: true, relforcerowsecurity: true },
       { relname: 'idempotency_keys', relrowsecurity: true, relforcerowsecurity: true },
+      {
+        relname: 'organization_deletion_recovery',
+        relrowsecurity: false,
+        relforcerowsecurity: false,
+      },
+      { relname: 'organization_deletions', relrowsecurity: true, relforcerowsecurity: true },
       { relname: 'outbox_events', relrowsecurity: true, relforcerowsecurity: true },
       { relname: 'processed_events', relrowsecurity: false, relforcerowsecurity: false },
     ]);
@@ -426,6 +435,10 @@ describe('document-service wiring', () => {
       { tablename: 'documents', policyname: 'documents_organization_isolation' },
       { tablename: 'event_versions', policyname: 'event_versions_organization_isolation' },
       { tablename: 'idempotency_keys', policyname: 'idempotency_keys_organization_isolation' },
+      {
+        tablename: 'organization_deletions',
+        policyname: 'organization_deletions_organization_isolation',
+      },
       { tablename: 'outbox_events', policyname: 'outbox_events_organization_isolation' },
     ]);
   });
@@ -595,7 +608,7 @@ describe('document-service wiring', () => {
     const journal = await migrator.query<{ applied: number }>(
       'select count(*)::int as applied from drizzle.__drizzle_migrations',
     );
-    expect(journal.rows).toEqual([{ applied: 3 }]);
+    expect(journal.rows).toEqual([{ applied: 4 }]);
   });
 
   it('publishes a pending event through the outbox relay', async () => {

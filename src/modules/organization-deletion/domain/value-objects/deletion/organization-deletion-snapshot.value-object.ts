@@ -1,0 +1,31 @@
+/**
+ * What document-service applied of the deletion of one organization ("Ordering of the deletion
+ * events" of `asyncapi/organization-service.yaml`).
+ */
+export interface OrganizationDeletionSnapshot {
+  // #region Properties
+  /** The organization, in lower case. */
+  readonly organizationId: string;
+
+  /** The highest `deletionSequence` applied to the state, `0` before any. */
+  readonly appliedSequence: number;
+
+  /** Whether a deletion of the organization is pending, from a scheduling not yet cancelled. */
+  readonly pending: boolean;
+
+  /** The tombstone: when the organization was deleted for good, `null` while it lives. */
+  readonly deletedAt: Date | null;
+
+  /** When the erasure of its data finished, `null` before. */
+  readonly erasedAt: Date | null;
+
+  /** How many erasure attempts started, `0` before the first. */
+  readonly erasureAttempts: number;
+
+  /**
+   * When the next erasure attempt is due: the tombstone time at first, pushed back by each attempt
+   * that starts; `null` while there is no tombstone.
+   */
+  readonly nextErasureAt: Date | null;
+  // #endregion
+}

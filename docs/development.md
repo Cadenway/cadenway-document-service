@@ -79,20 +79,22 @@ value. `.env.example` holds a working local value for each;
 [cadenway-ops](https://github.com/Cadenway/cadenway-ops) (`docs/service-environment.md`) says where
 each value comes from on a server.
 
-| Variable                              | Read by               | Value                                                                                                                                                         |
-| ------------------------------------- | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `PORT`                                | The service           | `3014`                                                                                                                                                        |
-| `NODE_ENV`, `LOG_LEVEL`, `LOG_PRETTY` | The service           | `production`, `info` and `false` when unset                                                                                                                   |
-| `DATABASE_URL`                        | The service           | Application role `document_app`                                                                                                                               |
-| `MIGRATION_DATABASE_URL`              | `src/migrate.ts` only | Migrator role `document_migrator`; required once a migration exists. The GitOps agent passes it to the migration container only, never to the running service |
-| `INTERNAL_TOKEN_AUDIENCE`             | The service           | `document-service`                                                                                                                                            |
-| `INTERNAL_TOKEN_TRUSTED_ISSUERS`      | The service           | One line of JSON: the public keys of each backend allowed to call it                                                                                          |
-| `DOCUMENT_ACCESS_MODE`                | The service           | `task-authorized` by default. Use `search-only` to disable the user API.                                                                                      |
-| `TASK_SERVICE_URL`                    | The service           | Task base URL required in `task-authorized` mode                                                                                                              |
-| `INTERNAL_TOKEN_PRIVATE_JWK`          | The service           | Ed25519 key for issuer `document-service`, required in `task-authorized` mode                                                                                 |
-| `OTEL_EXPORTER_OTLP_ENDPOINT`         | `src/telemetry.ts`    | OTLP over HTTP; unset, nothing leaves the process                                                                                                             |
-| `NATS_URL`                            | The service           | `nats://` URL of the broker                                                                                                                                   |
-| `NATS_USER`, `NATS_PASSWORD`          | The service           | User `document` and its password; inbox prefix `_INBOX.document`                                                                                              |
+| Variable                                 | Read by               | Value                                                                                                                                                                                                                         |
+| ---------------------------------------- | --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `PORT`                                   | The service           | `3014`                                                                                                                                                                                                                        |
+| `NODE_ENV`, `LOG_LEVEL`, `LOG_PRETTY`    | The service           | `production`, `info` and `false` when unset                                                                                                                                                                                   |
+| `DATABASE_URL`                           | The service           | Application role `document_app`                                                                                                                                                                                               |
+| `MIGRATION_DATABASE_URL`                 | `src/migrate.ts` only | Migrator role `document_migrator`; required once a migration exists. The GitOps agent passes it to the migration container only, never to the running service                                                                 |
+| `INTERNAL_TOKEN_AUDIENCE`                | The service           | `document-service`                                                                                                                                                                                                            |
+| `INTERNAL_TOKEN_TRUSTED_ISSUERS`         | The service           | One line of JSON: the public keys of each backend allowed to call it                                                                                                                                                          |
+| `DOCUMENT_ACCESS_MODE`                   | The service           | `task-authorized` by default. Use `search-only` to disable the user API.                                                                                                                                                      |
+| `TASK_SERVICE_URL`                       | The service           | Task base URL required in `task-authorized` mode                                                                                                                                                                              |
+| `INTERNAL_TOKEN_PRIVATE_JWK`             | The service           | Ed25519 key for issuer `document-service`, required in `task-authorized` mode                                                                                                                                                 |
+| `DOCUMENT_ORGANIZATION_DELETION_ENABLED` | The service           | `false` by default. When `true`, consumes the three deletion events of organization-service, erases deleted organizations and recovers missed deletions; requires `ORGANIZATION_SERVICE_URL` and `INTERNAL_TOKEN_PRIVATE_JWK` |
+| `ORGANIZATION_SERVICE_URL`               | The service           | Organization base URL, for `GET /internal/v1/deleted-organizations` as `document-service`                                                                                                                                     |
+| `OTEL_EXPORTER_OTLP_ENDPOINT`            | `src/telemetry.ts`    | OTLP over HTTP; unset, nothing leaves the process                                                                                                                                                                             |
+| `NATS_URL`                               | The service           | `nats://` URL of the broker                                                                                                                                                                                                   |
+| `NATS_USER`, `NATS_PASSWORD`             | The service           | User `document` and its password; inbox prefix `_INBOX.document`                                                                                                                                                              |
 
 ### Calling the service locally
 
@@ -140,7 +142,9 @@ security on a table with a policy but never forces it: add
 before it is merged, then never edit it again. `pnpm migration:run` builds and runs
 `dist/migrate.js`, the command the GitOps agent runs in a one-off container before it starts a new
 version; it connects as the migrator role of `MIGRATION_DATABASE_URL` and applies what the journal
-does not list yet.
+does not list yet. After the migrations, under the same lock, it builds the indexes of
+`src/infrastructure/database/finish-concurrent-indexes.ts` concurrently, outside any transaction:
+the indexes on kit tables, which drizzle-kit does not know.
 
 The tables of the service kit reach the migrations through the platform module: the outbox,
 processed-ids and versions tables of `@cadenway/nest-messaging/outbox` and `idempotency_keys` of
@@ -160,6 +164,24 @@ journal, that the relay runs against an empty outbox, that the broker enforces t
 cadenway-ops, the health routes (readiness 503 while NATS or PostgreSQL is down and from the start
 of a shutdown, back to 200 once NATS returns) and the internal token. It moves to the fixtures of
 `@cadenway/nest-testing` once that package exports them.
+
+### Organization deletion
+
+`DOCUMENT_ORGANIZATION_DELETION_ENABLED` stays `false` until every prerequisite below is deployed
+(see "Rollout of the deletion" in `asyncapi/organization-service.yaml`):
+
+- The NATS grants of the `document` user in cadenway-ops, for each of the three durable consumers
+  `document-service__organization-deletion-scheduled`,
+  `document-service__organization-deletion-cancelled` and `document-service__organization-deleted`:
+  `$JS.API.CONSUMER.CREATE.EVENTS.<consumer>.<subject>`, `$JS.API.CONSUMER.INFO.EVENTS.<consumer>`,
+  `$JS.API.CONSUMER.MSG.NEXT.EVENTS.<consumer>` and `$JS.ACK.EVENTS.<consumer>.>`, with the
+  subjects `evt.organization.deletion-scheduled.v1`, `evt.organization.deletion-cancelled.v1` and
+  `evt.organization.deleted.v1`. `compose.dev.yaml` already allows them locally.
+- `ORGANIZATION_SERVICE_URL` and `INTERNAL_TOKEN_PRIVATE_JWK`, whose public key organization-service
+  trusts for the issuer `document-service`.
+
+`tests/organization-deletion.int-spec.ts` covers the ordering by `deletionSequence`, the erasure
+and its resumption, and the recovery from a local stand-in of the tombstone export.
 
 ## Minimum checks by change
 
