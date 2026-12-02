@@ -15,11 +15,13 @@ import type { EraseOrganizationOutput } from './erase-organization.output.js';
  * `asyncapi/organization-service.yaml`), batch after batch, each batch in a tenant transaction of
  * its own, and emits no event: no `doc.deleted.v1` in particular.
  *
- * It erases nothing without the tombstone of the organization. It stops only when a batch finds
- * nothing left, never on a short batch, and starts no batch once its signal aborted. A failed batch
- * rolls back alone; the next run resumes from what is left, so a run after a crash, a concurrent
- * run of another replica or a run after the end changes nothing more. It then records the end of
- * the erasure on the tombstone, which is kept for good.
+ * It erases nothing without the tombstone of the organization. An unfinished erasure first commits
+ * the start of an attempt, which pushes its next attempt back (`startErasureAttempt`), so an
+ * erasure that fails is retried later without holding up the others. It stops only when a batch
+ * finds nothing left, never on a short batch, and starts no batch once its signal aborted. A failed
+ * batch rolls back alone; the next attempt resumes from what is left, so a run after a crash, a
+ * concurrent run of another replica or a run after the end changes nothing more. It then records
+ * the end of the erasure on the tombstone, which is kept for good.
  */
 export class EraseOrganization {
   // #region Constructor
@@ -35,10 +37,18 @@ export class EraseOrganization {
   /** Erases what is left of the organization. */
   public async execute(input: EraseOrganizationInput): Promise<EraseOrganizationOutput> {
     const { organizationId } = input;
-    const state: OrganizationDeletion | null = await this.work.inTenant(
-      (store: OrganizationDeletionStore) => store.deletions.find(organizationId),
+    const deleted: boolean = await this.work.inTenant(
+      async (store: OrganizationDeletionStore): Promise<boolean> => {
+        const found: OrganizationDeletion | null = await store.deletions.find(organizationId);
+        if (found?.isDeleted() !== true) return false;
+        const locked: OrganizationDeletion = await store.deletions.lock(organizationId);
+        if (locked.awaitsErasure()) {
+          await store.deletions.save(locked.startErasureAttempt(this.now()));
+        }
+        return true;
+      },
     );
-    if (state?.isDeleted() !== true) return { outcome: 'not-deleted' };
+    if (!deleted) return { outcome: 'not-deleted' };
     let batches: number = 0;
     let rows: number = 0;
     for (;;) {

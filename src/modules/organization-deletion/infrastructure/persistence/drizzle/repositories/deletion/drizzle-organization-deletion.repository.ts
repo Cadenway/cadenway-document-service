@@ -1,5 +1,5 @@
 import type { TransactionDatabase } from '@cadenway/nest-common/database';
-import { and, asc, eq, isNotNull, isNull, sql } from 'drizzle-orm';
+import { and, asc, eq, isNotNull, isNull, lte, sql } from 'drizzle-orm';
 
 import type { OrganizationDeletionRepository } from '../../../../../application/ports/outbound/persistence/deletion/organization-deletion-repository.port.js';
 import { OrganizationDeletion } from '../../../../../domain/aggregates/deletion/organization-deletion.aggregate.js';
@@ -16,6 +16,8 @@ function toState(row: OrganizationDeletionRow): OrganizationDeletion {
     pending: row.pending,
     deletedAt: row.deletedAt,
     erasedAt: row.erasedAt,
+    erasureAttempts: row.erasureAttempts,
+    nextErasureAt: row.nextErasureAt,
   });
 }
 
@@ -57,22 +59,42 @@ export class DrizzleOrganizationDeletionRepository implements OrganizationDeleti
 
   /** Writes the state of a locked row. */
   public async save(state: OrganizationDeletion): Promise<void> {
-    const { organizationId, appliedSequence, pending, deletedAt, erasedAt } = state.snapshot;
+    const {
+      organizationId,
+      appliedSequence,
+      pending,
+      deletedAt,
+      erasedAt,
+      erasureAttempts,
+      nextErasureAt,
+    } = state.snapshot;
     await this.db
       .update(organizationDeletions)
-      .set({ appliedSequence, pending, deletedAt, erasedAt, updatedAt: sql`now()` })
+      .set({
+        appliedSequence,
+        pending,
+        deletedAt,
+        erasedAt,
+        erasureAttempts,
+        nextErasureAt,
+        updatedAt: sql`now()`,
+      })
       .where(eq(organizationDeletions.organizationId, organizationId));
   }
 
-  /** Reads the unfinished erasures through `organization_deletions_awaiting_erasure_idx`. */
+  /** Reads the due, unfinished erasures through `organization_deletions_due_erasure_idx`. */
   public async listAwaitingErasure(limit: number): Promise<readonly string[]> {
     const rows = await this.db
       .select({ organizationId: organizationDeletions.organizationId })
       .from(organizationDeletions)
       .where(
-        and(isNotNull(organizationDeletions.deletedAt), isNull(organizationDeletions.erasedAt)),
+        and(
+          isNotNull(organizationDeletions.deletedAt),
+          isNull(organizationDeletions.erasedAt),
+          lte(organizationDeletions.nextErasureAt, sql`statement_timestamp()`),
+        ),
       )
-      .orderBy(asc(organizationDeletions.deletedAt), asc(organizationDeletions.organizationId))
+      .orderBy(asc(organizationDeletions.nextErasureAt), asc(organizationDeletions.organizationId))
       .limit(limit);
     return rows.map((row) => row.organizationId);
   }

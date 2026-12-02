@@ -16,8 +16,8 @@ export interface OrganizationDeletionRepository {
   save(state: OrganizationDeletion): Promise<void>;
 
   /**
-   * Lists, oldest tombstone first, up to `limit` organizations deleted for good whose erasure has
-   * not finished. Needs a system transaction: it spans organizations.
+   * Lists up to `limit` organizations deleted for good whose erasure has not finished and whose
+   * next attempt is due, the longest due first. Needs a system transaction: it spans organizations.
    */
   listAwaitingErasure(limit: number): Promise<readonly string[]>;
   // #endregion

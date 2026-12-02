@@ -51,13 +51,15 @@ export const organizationDeletionHandlers: readonly FactoryProvider[] = [
   },
   {
     provide: DeletedOrganizationsRecoveryHandler,
-    inject: [RecoverDeletedOrganizations, CONFIG],
+    inject: [RecoverDeletedOrganizations, OrganizationDeletionEventsHandler, CONFIG],
     useFactory: (
       recover: RecoverDeletedOrganizations,
+      events: OrganizationDeletionEventsHandler,
       config: AppConfig,
     ): DeletedOrganizationsRecoveryHandler =>
       new DeletedOrganizationsRecoveryHandler(
         recover,
+        events,
         config.DOCUMENT_ORGANIZATION_DELETION_ENABLED,
       ),
   },

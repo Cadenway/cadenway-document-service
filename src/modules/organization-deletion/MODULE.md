@@ -19,10 +19,10 @@ None.
 
 ## Owned tables
 
-| Table                            | Scope and data                                                                               |
-| -------------------------------- | -------------------------------------------------------------------------------------------- |
-| `organization_deletions`         | Organization, highest applied `deletionSequence`, pending flag, tombstone and end of erasure |
-| `organization_deletion_recovery` | One row without organization: the cursor of the tombstone export                             |
+| Table                            | Scope and data                                                                                                    |
+| -------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `organization_deletions`         | Organization, highest applied `deletionSequence`, pending flag, tombstone, erasure attempts, next attempt and end |
+| `organization_deletion_recovery` | One row without organization: the cursor of the tombstone export and the full scan times                          |
 
 `organization_deletions` uses forced row-level security; the recovery and the erasure listing read
 it in system transactions. The tombstone is never removed.
@@ -55,23 +55,31 @@ Only while `DOCUMENT_ORGANIZATION_DELETION_ENABLED` is on:
   it records the tombstone, and every later deletion event of the organization is dropped.
 - Nothing is erased without a tombstone. The erasure ends only when a batch finds no row of the
   organization left in `document_create_receipts`, `documents`, `idempotency_keys` and
-  `event_versions`; `outbox_events` keeps its rows until the kit's retention removes them.
+  `event_versions`, nor a `failed` row (parked for good by the relay) in `outbox_events`; its
+  pending and sent rows stay for the relay and the kit's retention.
+- Each erasure attempt that starts pushes the next one back (5 minutes, doubling, at most 6 hours),
+  and the due erasures run longest due first, so one that keeps failing never starves the others.
+- The recovery reads the export only once the three consumers are subscribed. Between full scans it
+  goes on from the stored cursor; a full scan from the first page starts when the last one began a
+  day ago or more, and at once when organization-service refuses the stored cursor.
 
 ## Transactions
 
 Each deletion event applies in the tenant transaction the kit's deduplicator opens for it, so the
-state and the processed event id commit together. The erasure handler lists the unfinished
-tombstones every 10 seconds in a read-only system transaction, then erases each organization in
-its own organization context, 500 rows of one table per tenant transaction; a failed batch rolls
+state and the processed event id commit together. The erasure handler lists the due, unfinished
+erasures every 10 seconds in a read-only system transaction, then erases each organization in its
+own organization context: a first tenant transaction records the start of the attempt, then 500 rows of one table per tenant transaction; a failed batch rolls
 back alone and the next run resumes from what is left. Replicas may erase one organization at once.
-The recovery handler runs at startup and every 10 minutes: it reads each page outside any
-transaction, then records its tombstones and the next cursor in one system transaction, at most
-20 pages per run.
+The recovery handler runs once the consumers are subscribed, then every 10 minutes: it reads each
+page outside any transaction, then records its tombstones and the position reached in one system
+transaction, at most 20 pages per run.
 
 ## Decisions
 
 - No durable job queue exists in this service: the tombstone is the durable work item of the
   erasure, polled by an in-process handler, like the expired receipt cleanup of `documents`.
-- The cursor is stored only when a page has a next one, so the last page is read again at the next
-  run, harmlessly.
+- The cursor moves only to a page's next one, so the last page is read again at the next run,
+  harmlessly. A tombstone can commit behind the stored cursor, hence the daily full scan.
+- Migration `0003` adds by hand an index on `event_versions.organization_id` and a partial one on
+  the `failed` rows of `outbox_events`, so the erasure scans neither kit table whole.
 - Enabling the deletion requires `ORGANIZATION_SERVICE_URL` and `INTERNAL_TOKEN_PRIVATE_JWK`.

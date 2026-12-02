@@ -37,6 +37,14 @@ type DeletionEvent =
  * of missed deletions finds it.
  */
 export class OrganizationDeletionEventsHandler implements OnApplicationBootstrap {
+  // #region Properties
+  /** Settles once the bootstrap registered the consumers, or found the deletion disabled. */
+  private readonly subscribed: Promise<void>;
+
+  /** Settles `subscribed`. */
+  private markSubscribed: () => void = () => undefined;
+  // #endregion
+
   // #region Constructor
   /** Binds the consumers, the use case, the redelivery schedule and the switch. */
   public constructor(
@@ -44,13 +52,29 @@ export class OrganizationDeletionEventsHandler implements OnApplicationBootstrap
     private readonly apply: Pick<ApplyOrganizationDeletionEvent, 'execute'>,
     private readonly redelivery: EventRedelivery,
     private readonly enabled: boolean,
-  ) {}
+  ) {
+    this.subscribed = new Promise<void>((resolve) => {
+      this.markSubscribed = resolve;
+    });
+  }
   // #endregion
 
   // #region Methods
+  /**
+   * Resolves once the three consumers are registered (at once when the deletion is disabled): the
+   * recovery reads the tombstone export only after it, as the contract asks, so that a deletion that
+   * commits during its scan reaches the consumer as an event.
+   */
+  public whenSubscribed(): Promise<void> {
+    return this.subscribed;
+  }
+
   /** Registers the three consumers once the application has bootstrapped, when enabled. */
   public async onApplicationBootstrap(): Promise<void> {
-    if (!this.enabled) return;
+    if (!this.enabled) {
+      this.markSubscribed();
+      return;
+    }
     await this.consumers.subscribe({
       handler: 'organization-deletion-scheduled',
       schemas: eventSchemas,
@@ -75,6 +99,7 @@ export class OrganizationDeletionEventsHandler implements OnApplicationBootstrap
       handle: (payload: OrganizationDeletedV1, context: EventContext) =>
         this.handle('deleted', payload, context),
     });
+    this.markSubscribed();
   }
 
   /** Maps a validated payload to the use case input, ids in lower case. */

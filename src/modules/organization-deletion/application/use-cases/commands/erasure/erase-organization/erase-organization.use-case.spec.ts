@@ -50,7 +50,11 @@ describe('EraseOrganization', () => {
       }),
     ).resolves.toEqual({ outcome: 'erased', batches: 4, rows: 515 });
     expect(eraseBatch).toHaveBeenCalledTimes(5);
-    expect(memory.states.get(atelierNord)?.erasedAt).toEqual(erasedAt);
+    expect(memory.states.get(atelierNord)).toMatchObject({
+      erasedAt,
+      erasureAttempts: 1,
+      nextErasureAt: new Date('2027-01-01T10:05:30.000Z'),
+    });
   });
 
   it('keeps the first end of the erasure when it runs again', async () => {
@@ -64,7 +68,7 @@ describe('EraseOrganization', () => {
         organizationId: atelierNord,
       }),
     ).resolves.toEqual({ outcome: 'erased', batches: 0, rows: 0 });
-    expect(memory.states.get(atelierNord)?.erasedAt).toEqual(erasedAt);
+    expect(memory.states.get(atelierNord)).toMatchObject({ erasedAt, erasureAttempts: 0 });
   });
 
   it('starts no batch once its signal aborted and leaves the erasure unfinished', async () => {
@@ -80,6 +84,6 @@ describe('EraseOrganization', () => {
       }),
     ).rejects.toThrow();
     expect(eraseBatch).not.toHaveBeenCalled();
-    expect(memory.states.get(atelierNord)?.erasedAt).toBeNull();
+    expect(memory.states.get(atelierNord)).toMatchObject({ erasedAt: null, erasureAttempts: 1 });
   });
 });

@@ -6,9 +6,10 @@ import type { ListOrganizationsAwaitingErasureInput } from './list-organizations
  * Class ListOrganizationsAwaitingErasure
  *
  * @description
- * Lists the organizations whose tombstone is recorded and whose erasure has not finished, oldest
- * tombstone first, in a read-only system transaction: the work list of the erasure worker, which
- * erases each one in its own organization context.
+ * Lists the organizations whose tombstone is recorded, whose erasure has not finished and whose
+ * next attempt is due, the longest due first, in a read-only system transaction: the work list of
+ * the erasure handler, which erases each one in its own organization context. An attempt that
+ * starts pushes the next one back, so the erasures that keep failing never starve the others.
  */
 export class ListOrganizationsAwaitingErasure {
   // #region Constructor

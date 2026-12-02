@@ -1,5 +1,5 @@
 {
-  "id": "30b48fdd-9e5f-403b-9b86-c714537fce00",
+  "id": "ee8883f8-4141-4f87-b947-67dfae4fdfa7",
   "prevId": "ac62917e-f897-4754-9202-79b387c61e1b",
   "version": "7",
   "dialect": "postgresql",
@@ -341,6 +341,19 @@
           "primaryKey": false,
           "notNull": false
         },
+        "erasure_attempts": {
+          "name": "erasure_attempts",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "next_erasure_at": {
+          "name": "next_erasure_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp (3) with time zone",
@@ -357,11 +370,11 @@
         }
       },
       "indexes": {
-        "organization_deletions_awaiting_erasure_idx": {
-          "name": "organization_deletions_awaiting_erasure_idx",
+        "organization_deletions_due_erasure_idx": {
+          "name": "organization_deletions_due_erasure_idx",
           "columns": [
             {
-              "expression": "deleted_at",
+              "expression": "next_erasure_at",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
@@ -403,6 +416,10 @@
         "organization_deletions_tombstone_check": {
           "name": "organization_deletions_tombstone_check",
           "value": "(\"organization_deletions\".\"deleted_at\" is null or not \"organization_deletions\".\"pending\") and (\"organization_deletions\".\"erased_at\" is null or \"organization_deletions\".\"deleted_at\" is not null)"
+        },
+        "organization_deletions_erasure_check": {
+          "name": "organization_deletions_erasure_check",
+          "value": "\"organization_deletions\".\"erasure_attempts\" >= 0 and (\"organization_deletions\".\"next_erasure_at\" is null) = (\"organization_deletions\".\"deleted_at\" is null)"
         }
       },
       "isRLSEnabled": false
@@ -421,7 +438,19 @@
           "name": "cursor",
           "type": "text",
           "primaryKey": false,
-          "notNull": true
+          "notNull": false
+        },
+        "full_scan_started_at": {
+          "name": "full_scan_started_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "last_full_scan_at": {
+          "name": "last_full_scan_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": false
         },
         "updated_at": {
           "name": "updated_at",
@@ -443,7 +472,7 @@
         },
         "organization_deletion_recovery_cursor_check": {
           "name": "organization_deletion_recovery_cursor_check",
-          "value": "char_length(\"organization_deletion_recovery\".\"cursor\") between 1 and 1024"
+          "value": "\"organization_deletion_recovery\".\"cursor\" is null or char_length(\"organization_deletion_recovery\".\"cursor\") between 1 and 1024"
         }
       },
       "isRLSEnabled": false

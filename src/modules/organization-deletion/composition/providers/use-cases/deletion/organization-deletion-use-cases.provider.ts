@@ -38,6 +38,7 @@ export const organizationDeletionUseCases: readonly FactoryProvider[] = [
     useFactory: (
       work: OrganizationDeletionUnitOfWork,
       source: DeletedOrganizationsSource,
-    ): RecoverDeletedOrganizations => new RecoverDeletedOrganizations(work, source),
+    ): RecoverDeletedOrganizations =>
+      new RecoverDeletedOrganizations(work, source, () => new Date()),
   },
 ];

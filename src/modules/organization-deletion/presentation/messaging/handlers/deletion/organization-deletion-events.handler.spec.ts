@@ -46,13 +46,20 @@ describe('OrganizationDeletionEventsHandler', () => {
     await handler.onApplicationBootstrap();
 
     expect(subscribe).not.toHaveBeenCalled();
+    await expect(handler.whenSubscribed()).resolves.toBeUndefined();
   });
 
   it('registers the three durable consumers with their granted names and maps each payload', async () => {
     const { handler, subscriptions, execute } = fixture(true);
+    let subscribed = false;
+    void handler.whenSubscribed().then(() => {
+      subscribed = true;
+    });
 
     await handler.onApplicationBootstrap();
+    await Promise.resolve();
 
+    expect(subscribed).toBe(true);
     expect(subscriptions.map(({ handler: name, event }) => [name, event])).toEqual([
       ['organization-deletion-scheduled', 'organization.deletion-scheduled.v1'],
       ['organization-deletion-cancelled', 'organization.deletion-cancelled.v1'],

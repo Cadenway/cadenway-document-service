@@ -248,6 +248,16 @@ describe('organization deletion with PostgreSQL and NATS', () => {
     expect(after.organization_deletions).toBe(1);
   }
 
+  /** Adds an outbox row of the organization in a status: `failed` rows were parked for good. */
+  async function outbox(organizationId: string, status: 'failed' | 'sent'): Promise<void> {
+    await query(
+      `insert into outbox_events (id, event_name, subject, stream, organization_id, payload, status, sent_at)
+       values (gen_random_uuid(), 'doc.created.v1', 'evt.doc.created.v1', 'EVENTS', $1, '{}', $2,
+               case when $2 = 'sent' then now() end)`,
+      [organizationId, status],
+    );
+  }
+
   async function state(organizationId: string): Promise<unknown[]> {
     return query(
       `select applied_sequence, pending, deleted_at is not null as deleted, erased_at is not null as erased
@@ -284,6 +294,12 @@ describe('organization deletion with PostgreSQL and NATS', () => {
       }
       const cursor = url.searchParams.get('cursor');
       exportCalls.push({ cursor, authorization: incoming.headers.authorization });
+      if (cursor === 'stale') {
+        response
+          .writeHead(400, { 'content-type': 'application/problem+json' })
+          .end(JSON.stringify({ status: 400, code: 'request.invalid' }));
+        return;
+      }
       const page = exportPages.get(cursor ?? '') ?? { items: [], nextCursor: null };
       response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(page));
     });
@@ -368,11 +384,10 @@ describe('organization deletion with PostgreSQL and NATS', () => {
     });
 
     it('applies the final deletion whatever the sequence and erases every tenant row, without doc.deleted.v1', async () => {
+      await outbox(atelierNord, 'failed');
+      await outbox(atelierNord, 'sent');
+      await outbox(studioPivot, 'failed');
       const studioBefore = await rowsOf(studioPivot);
-      const outboxBefore = await query(
-        'select count(*)::int as count from outbox_events where organization_id = $1',
-        [atelierNord],
-      );
 
       await deliver(...deletionEvent('deleted', atelierNord, 3));
       await vi.waitFor(async () => {
@@ -383,10 +398,12 @@ describe('organization deletion with PostgreSQL and NATS', () => {
 
       await expectErased(atelierNord);
       expect(
-        await query('select count(*)::int as count from outbox_events where organization_id = $1', [
-          atelierNord,
-        ]),
-      ).toEqual(outboxBefore);
+        await query(
+          `select status from outbox_events
+            where organization_id = $1 and event_name = 'doc.created.v1' order by status`,
+          [atelierNord],
+        ),
+      ).toEqual([{ status: 'sent' }]);
       expect(await rowsOf(studioPivot)).toEqual(studioBefore);
     });
 
@@ -426,8 +443,8 @@ describe('organization deletion with PostgreSQL and NATS', () => {
       await service().get(OrganizationErasureHandler).onModuleDestroy();
       await seed(resumedOrganization, 600);
       await query(
-        `insert into organization_deletions (organization_id, applied_sequence, deleted_at)
-         values ($1, 2, now())`,
+        `insert into organization_deletions (organization_id, applied_sequence, deleted_at, next_erasure_at)
+         values ($1, 2, now(), now())`,
         [resumedOrganization],
       );
       const eraser = new SqlOrganizationDataEraser(service().get(TenantTransactionRunner));
@@ -505,6 +522,29 @@ describe('organization deletion with PostgreSQL and NATS', () => {
         Buffer.from(token.split('.')[1] ?? '', 'base64url').toString('utf8'),
       ) as Record<string, unknown>;
       expect(claims).toMatchObject({ iss: 'document-service', aud: 'organization-service' });
+    });
+
+    it('restarts from the first page when the stored cursor is refused, and every day', async () => {
+      const recover = service().get(RecoverDeletedOrganizations);
+      await query("update organization_deletion_recovery set cursor = 'stale'");
+      exportCalls.length = 0;
+
+      await expect(recover.execute()).resolves.toEqual({ pages: 2, recorded: 0 });
+      expect(exportCalls.map((call) => call.cursor)).toEqual(['stale', null, 'after-first']);
+
+      await query(
+        `update organization_deletion_recovery
+            set cursor = 'after-first', last_full_scan_at = now() - interval '25 hours'`,
+      );
+      exportCalls.length = 0;
+      await expect(recover.execute()).resolves.toEqual({ pages: 2, recorded: 0 });
+      expect(exportCalls.map((call) => call.cursor)).toEqual([null, 'after-first']);
+      expect(
+        await query(
+          `select cursor, full_scan_started_at, last_full_scan_at > now() - interval '1 minute' as recent
+             from organization_deletion_recovery`,
+        ),
+      ).toEqual([{ cursor: 'after-first', full_scan_started_at: null, recent: true }]);
     });
   });
 });
