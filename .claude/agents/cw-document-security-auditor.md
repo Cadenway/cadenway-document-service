@@ -4,6 +4,7 @@ description: "Use to audit cadenway-document-service for tenant isolation, autho
 tools: Skill, Read, Grep, Glob, Bash
 model: opus
 effort: xhigh
+color: red
 ---
 
 ## Assignment and execution boundaries
