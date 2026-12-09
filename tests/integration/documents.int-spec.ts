@@ -253,7 +253,7 @@ describe('documents through the signed internal HTTP boundary', () => {
 
   it('persists a create receipt and verifies current authorization before its replay', async () => {
     const token = await bearer(organizationId);
-    const body = { spaceId, title: 'Notes de version 3.1', body: '# Version\n' };
+    const body = { spaceId, title: 'Release notes 3.1', body: '# Version\n' };
     const first = await request(service().getHttpServer())
       .post('/internal/v1/documents')
       .set('Authorization', `Bearer ${token}`)
@@ -600,7 +600,7 @@ describe('documents through the signed internal HTTP boundary', () => {
       documentId: '01900000-0000-7000-8000-000000000001',
       spaceId,
       version: 7,
-      title: 'Quoted " title É',
+      title: 'Quoted " title Ω',
       body: '\u0001'.repeat(90_000) + '😀'.repeat(5_000),
     };
     const second = {
