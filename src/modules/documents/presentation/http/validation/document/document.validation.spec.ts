@@ -29,7 +29,10 @@ describe('document request validation', () => {
     const metadata = { type: 'query' as const };
     expect(() => pipe.transform({ q: 'bad\0query' }, metadata)).toThrow('request.invalid');
     expect(() => pipe.transform({ q: '\ud800' }, metadata)).toThrow('request.invalid');
-    expect(pipe.transform({ q: 'Nouveautés' }, metadata)).toEqual({ q: 'Nouveautés', limit: 50 });
+    expect(pipe.transform({ q: 'Release notes Ω' }, metadata)).toEqual({
+      q: 'Release notes Ω',
+      limit: 50,
+    });
     expect(() => pipe.transform({ unexpected: 'x' }, metadata)).toThrow('request.invalid');
   });
 

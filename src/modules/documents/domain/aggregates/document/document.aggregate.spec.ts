@@ -9,9 +9,9 @@ const organizationId = '019a5f3c-8d2e-7c4a-9b1f-3e5d7a9c1b2f';
 const spaceId = '123e4567-e89b-42d3-a456-426614174000';
 const authorUserId = '019a5f3c-8d2e-7c4a-9b1f-3e5d7a9c1b30';
 const editorUserId = '123e4567-e89b-42d3-a456-426614174001';
-const title = 'Notes de version 3.1';
+const title = 'Release notes 3.1';
 const body =
-  '# Nouveautés\r\n- [ ] Test de l’export CSV\r\n\r\n```ts\r\n  const limit = 10;\r\n```\r\n';
+  '# Release notes\r\n- [ ] Test of the CSV export\r\n\r\n```ts\r\n  const limit = 10;\r\n```\r\n';
 const createdAt = new Date('2026-11-20T14:02:00Z');
 const updatedAt = new Date('2026-11-20T14:04:00Z');
 
@@ -157,7 +157,7 @@ describe('Document lifecycle', () => {
       occurredAt: updatedAt,
     });
     const restored = Document.restore(tombstone);
-    expectRefusal(() => restored.patch(edit({ title: 'Un nouveau titre' })), 'not-found');
+    expectRefusal(() => restored.patch(edit({ title: 'A new title' })), 'not-found');
     expectRefusal(() => restored.remove(edit()), 'not-found');
   });
 
@@ -207,8 +207,10 @@ describe('Document lifecycle', () => {
 
   it('preserves supplementary Unicode characters, normalization and line endings', () => {
     const original = '  A\u0301 \u{1F680}\r\n\r\n';
-    const { document } = Document.create(creation({ title: 'Aéroport \u{1F680}', body: original }));
-    expect(document.snapshot).toMatchObject({ title: 'Aéroport \u{1F680}', body: original });
+    const { document } = Document.create(
+      creation({ title: 'Airport Ω \u{1F680}', body: original }),
+    );
+    expect(document.snapshot).toMatchObject({ title: 'Airport Ω \u{1F680}', body: original });
     expect(document.patch(edit({ body: original })).event).toBeNull();
     expect(document.patch(edit({ body: original.normalize('NFC') })).event).toMatchObject({
       kind: 'updated',
@@ -267,15 +269,12 @@ describe('Document lifecycle', () => {
       event: null,
     });
     expectRefusal(
-      () => current.patch(edit({ title: 'Un nouveau titre', expectedVersion: maxVersion })),
+      () => current.patch(edit({ title: 'A new title', expectedVersion: maxVersion })),
       'invalid-state',
     );
     expectRefusal(() => current.remove(edit({ expectedVersion: maxVersion })), 'invalid-state');
     expectRefusal(
-      () =>
-        Document.restore(activeSnapshot()).patch(
-          edit({ title: 'Un nouveau titre', at: createdAt }),
-        ),
+      () => Document.restore(activeSnapshot()).patch(edit({ title: 'A new title', at: createdAt })),
       'invalid-state',
     );
   });
